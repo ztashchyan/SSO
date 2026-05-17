@@ -1,0 +1,9 @@
+{
+  "best_params": {
+    "n_estimators": 187,
+    "contamination": 0.1368494804343688,
+    "max_samples": 0.31507135471554304,
+    "max_features": 0.8165084371778777
+  },
+  "walk_forward_auc": 0.902491304862784
+}
