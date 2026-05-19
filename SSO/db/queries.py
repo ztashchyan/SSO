@@ -1,19 +1,43 @@
+"""
+db/queries.py
+"""
+
 import json
-import psycopg2
-from psycopg2.extras import RealDictCursor
+import pyodbc
+from datetime import datetime
+
+SERVER   = "localhost\\SQLEXPRESS"
+DATABASE = "SSO_database"
+DRIVER   = "ODBC Driver 17 for SQL Server"
 
 
 def get_connection():
-    return psycopg2.connect(
-        host="localhost",
-        database="SSO_database",
-        user="postgres",
-        password="1111"
+    conn_str = (
+        f"DRIVER={{{DRIVER}}};"
+        f"SERVER={SERVER};"
+        f"DATABASE={DATABASE};"
+        f"Trusted_Connection=yes;"
+        f"TrustServerCertificate=yes;"
     )
+    return pyodbc.connect(conn_str)
+
+
+def parse_json_field(value):
+    """MSSQL stores JSON as NVARCHAR. This parses it back to Python dict/list."""
+    if value is None:
+        return None
+    if isinstance(value, (dict, list)):
+        return value
+    try:
+        return json.loads(value)
+    except (json.JSONDecodeError, TypeError):
+        return None
+
 
 
 def get_user_profile(user_id):
-    conn = get_connection()
+    """Returns the user's behavioural profile. Returns None on first login."""
+    conn   = get_connection()
     cursor = conn.cursor()
 
     cursor.execute("""
@@ -29,12 +53,13 @@ def get_user_profile(user_id):
             os,
             browser,
             country_change_count,
+            city_counts,
             device_counts,
             os_counts,
             browser_counts,
             failed_login_count
         FROM user_profiles
-        WHERE user_id = %s
+        WHERE user_id = ?
     """, (user_id,))
 
     row = cursor.fetchone()
@@ -44,104 +69,276 @@ def get_user_profile(user_id):
     if row is None:
         return None
 
-    def parse_json_field(value):
-        """
-        BUG FIX: PostgreSQL JSON columns may come back as a Python dict/list already
-        (if the column type is JSON/JSONB), or as a raw string (if stored as TEXT).
-        This helper handles both cases safely.
-        """
-        if value is None:
-            return None
-        if isinstance(value, (dict, list)):
-            return value
-        try:
-            return json.loads(value)
-        except (json.JSONDecodeError, TypeError):
-            return None
-
     return {
-        "avg_login_hour": row[0],
-        "std_login_hour": row[1],
-        "last_login_ts": row[2],
-        "last_5_ips": parse_json_field(row[3]) or [],
-        "ip_history": parse_json_field(row[4]) or [],
-        "country": row[5],
-        "city": row[6],
-        "device": row[7],
-        "os": row[8],
-        "browser": row[9],
+        "avg_login_hour":       row[0],
+        "std_login_hour":       row[1],
+        "last_login_ts":        row[2],
+        "last_5_ips":           parse_json_field(row[3])  or [],
+        "ip_history":           parse_json_field(row[4])  or [],
+        "country":              row[5],
+        "city":                 row[6],
+        "device":               row[7],
+        "os":                   row[8],
+        "browser":              row[9],
         "country_change_count": row[10] or 0,
-        "device_counts": parse_json_field(row[11]) or {},
-        "os_counts": parse_json_field(row[12]) or {},
-        "browser_counts": parse_json_field(row[13]) or {},
-        "failed_login_count": row[14] or 0,
+        "city_counts":          parse_json_field(row[11]) or {},
+        "device_counts":        parse_json_field(row[12]) or {},
+        "os_counts":            parse_json_field(row[13]) or {},
+        "browser_counts":       parse_json_field(row[14]) or {},
+        "failed_login_count":   row[15] or 0,
     }
 
 
 def save_user_profile(user_id, profile):
     """
-    BUG FIX: This function was completely missing from your original queries.py.
-    Without it, profile updates computed in profile_update.py were thrown away
-    and never written back to the database.
-
-    Uses INSERT ... ON CONFLICT (upsert) so it works for both new and existing users.
+    Saves or updates a user profile.
+    MERGE = MSSQL upsert: inserts if user is new, updates if user exists.
     """
-    conn = get_connection()
+    conn   = get_connection()
     cursor = conn.cursor()
 
     cursor.execute("""
-        INSERT INTO user_profiles (
-            user_id,
-            avg_login_hour,
-            std_login_hour,
-            last_login_ts,
-            last_5_ips,
-            ip_history,
-            country,
-            city,
-            device,
-            os,
-            browser,
-            country_change_count,
-            device_counts,
-            os_counts,
-            browser_counts,
-            failed_login_count
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-        ON CONFLICT (user_id) DO UPDATE SET
-            avg_login_hour      = EXCLUDED.avg_login_hour,
-            std_login_hour      = EXCLUDED.std_login_hour,
-            last_login_ts       = EXCLUDED.last_login_ts,
-            last_5_ips          = EXCLUDED.last_5_ips,
-            ip_history          = EXCLUDED.ip_history,
-            country             = EXCLUDED.country,
-            city                = EXCLUDED.city,
-            device              = EXCLUDED.device,
-            os                  = EXCLUDED.os,
-            browser             = EXCLUDED.browser,
-            country_change_count = EXCLUDED.country_change_count,
-            device_counts       = EXCLUDED.device_counts,
-            os_counts           = EXCLUDED.os_counts,
-            browser_counts      = EXCLUDED.browser_counts,
-            failed_login_count  = EXCLUDED.failed_login_count
+        MERGE user_profiles AS target
+        USING (SELECT ? AS user_id) AS source
+        ON target.user_id = source.user_id
+
+        WHEN MATCHED THEN UPDATE SET
+            avg_login_hour       = ?,
+            std_login_hour       = ?,
+            last_login_ts        = ?,
+            last_5_ips           = ?,
+            ip_history           = ?,
+            country              = ?,
+            city                 = ?,
+            device               = ?,
+            os                   = ?,
+            browser              = ?,
+            country_change_count = ?,
+            city_counts          = ?,
+            device_counts        = ?,
+            os_counts            = ?,
+            browser_counts       = ?,
+            failed_login_count   = ?,
+            updated_at           = SYSDATETIMEOFFSET()
+
+        WHEN NOT MATCHED THEN INSERT (
+            user_id, avg_login_hour, std_login_hour, last_login_ts,
+            last_5_ips, ip_history, country, city, device, os, browser,
+            country_change_count, city_counts, device_counts, os_counts,
+            browser_counts, failed_login_count
+        ) VALUES (
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        );
     """, (
+        # WHEN MATCHED — 17 values
         user_id,
         profile.get("avg_login_hour"),
         profile.get("std_login_hour"),
         profile.get("last_login_ts"),
-        json.dumps(profile.get("last_5_ips", [])),
-        json.dumps(profile.get("ip_history", [])),
+        json.dumps(profile.get("last_5_ips",   [])),
+        json.dumps(profile.get("ip_history",   [])),
         profile.get("country"),
         profile.get("city"),
         profile.get("device"),
         profile.get("os"),
         profile.get("browser"),
         profile.get("country_change_count", 0),
-        json.dumps(profile.get("device_counts", {})),
-        json.dumps(profile.get("os_counts", {})),
+        json.dumps(profile.get("city_counts",    {})),
+        json.dumps(profile.get("device_counts",  {})),
+        json.dumps(profile.get("os_counts",      {})),
+        json.dumps(profile.get("browser_counts", {})),
+        profile.get("failed_login_count", 0),
+
+        # WHEN NOT MATCHED — 17 values
+        user_id,
+        profile.get("avg_login_hour"),
+        profile.get("std_login_hour"),
+        profile.get("last_login_ts"),
+        json.dumps(profile.get("last_5_ips",   [])),
+        json.dumps(profile.get("ip_history",   [])),
+        profile.get("country"),
+        profile.get("city"),
+        profile.get("device"),
+        profile.get("os"),
+        profile.get("browser"),
+        profile.get("country_change_count", 0),
+        json.dumps(profile.get("city_counts",    {})),
+        json.dumps(profile.get("device_counts",  {})),
+        json.dumps(profile.get("os_counts",      {})),
         json.dumps(profile.get("browser_counts", {})),
         profile.get("failed_login_count", 0),
     ))
+
+    conn.commit()
+    cursor.close()
+    conn.close()
+
+
+
+def save_login_event(event):
+    """Saves a raw login event. Returns the auto-generated row ID."""
+    conn   = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        INSERT INTO login_events (
+            user_id, timestamp, ip_address, country, city,
+            device_id, os, browser, login_success, auth_method
+        )
+        OUTPUT INSERTED.id
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (
+        event.get("user_id"),
+        event.get("timestamp", datetime.utcnow()),
+        event.get("ip"),
+        event.get("country"),
+        event.get("city"),
+        event.get("device"),
+        event.get("os"),
+        event.get("browser"),
+        1 if event.get("login_success", True) else 0,
+        event.get("auth_method"),
+    ))
+
+    login_id = cursor.fetchone()[0]
+    conn.commit()
+    cursor.close()
+    conn.close()
+    return login_id
+
+
+def get_user_login_history(user_id, limit=50):
+    """Returns the most recent N login events for a user."""
+    conn   = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT TOP (?)
+            user_id, timestamp, ip_address, country, city,
+            device_id, os, browser, login_success, auth_method
+        FROM login_events
+        WHERE user_id = ?
+        ORDER BY timestamp DESC
+    """, (limit, user_id))
+
+    rows = cursor.fetchall()
+    cursor.close()
+    conn.close()
+
+    return [
+        {
+            "user_id":       r[0],
+            "timestamp":     r[1],
+            "ip":            r[2],
+            "country":       r[3],
+            "city":          r[4],
+            "device":        r[5],
+            "os":            r[6],
+            "browser":       r[7],
+            "login_success": bool(r[8]),
+            "auth_method":   r[9],
+        }
+        for r in rows
+    ]
+
+
+def get_all_login_events():
+    """Loads all login events for model retraining."""
+    conn   = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT
+            user_id, timestamp, ip_address, country, city,
+            device_id, os, browser, login_success, auth_method
+        FROM login_events
+        ORDER BY timestamp ASC
+    """)
+
+    rows = cursor.fetchall()
+    cursor.close()
+    conn.close()
+
+    return [
+        {
+            "user_id":       r[0],
+            "timestamp":     r[1],
+            "ip":            r[2],
+            "country":       r[3],
+            "city":          r[4],
+            "device":        r[5],
+            "os":            r[6],
+            "browser":       r[7],
+            "login_success": bool(r[8]),
+            "auth_method":   r[9],
+            "is_anomaly":    False,
+        }
+        for r in rows
+    ]
+
+
+
+def save_feature_vector(login_event_id, user_id, features):
+    """
+    Saves the 17 computed features linked to their login event.
+    Note: login_hour and mfa_used were removed from features.py
+    so those columns are not inserted here.
+    """
+    conn   = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        INSERT INTO feature_vectors (
+            login_event_id, user_id,
+            is_night, is_weekend, day_of_week,
+            login_hour_zscore, time_since_last_login,
+            is_new_ip, ip_risk_score,
+            is_new_country, is_new_city,
+            is_new_device, os_encoded, os_is_new,
+            browser_encoded, browser_is_new,
+            failed_logins_last_5min,
+            auth_method_encoded, impossible_travel
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (
+        login_event_id,
+        user_id,
+        features.get("is_night"),
+        features.get("is_weekend"),
+        features.get("day_of_week"),
+        features.get("login_hour_zscore"),
+        features.get("time_since_last_login"),
+        features.get("is_new_ip"),
+        features.get("ip_risk_score"),
+        features.get("is_new_country"),
+        features.get("is_new_city"),
+        features.get("is_new_device"),
+        features.get("os_encoded"),
+        features.get("os_is_new"),
+        features.get("browser_encoded"),
+        features.get("browser_is_new"),
+        features.get("failed_logins_last_5min"),
+        features.get("auth_method_encoded"),
+        features.get("impossible_travel"),
+    ))
+
+    conn.commit()
+    cursor.close()
+    conn.close()
+
+
+
+def save_risk_decision(login_event_id, user_id, risk_score,
+                       decision, reason="", model_version="v1"):
+    """Saves the final risk score and policy decision."""
+    conn   = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        INSERT INTO risk_decisions (
+            login_event_id, user_id, risk_score,
+            decision, reason, model_version
+        ) VALUES (?, ?, ?, ?, ?, ?)
+    """, (login_event_id, user_id, risk_score, decision, reason, model_version))
 
     conn.commit()
     cursor.close()
