@@ -1,8 +1,6 @@
 namespace SSOAnomalyWrapper.Models;
 
-/// <summary>
-/// The exact JSON response your server returns to the SSO backend
-/// </summary>
+/// JSON responsey vory talu a  SSO backendin
 public class EvaluationResponse
 {
     public bool   Allow      { get; set; }

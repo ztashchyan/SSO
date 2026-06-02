@@ -3,8 +3,21 @@ db/queries.py
 """
 
 import json
+import struct
 import pyodbc
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
+
+
+def _parse_datetimeoffset(raw):
+    # pyodbc cannot natively deserialize SQL Server datetimeoffset (type -155).
+    # Binary layout: year, month, day, hour, min, sec (2 bytes each signed),
+    # fraction in nanoseconds (4 bytes unsigned), tz_hour + tz_min (2 bytes each signed).
+    y, mo, d, h, mi, s = struct.unpack_from('<6h', raw, 0)
+    frac                = struct.unpack_from('<I',  raw, 12)[0]
+    tz_h, tz_m          = struct.unpack_from('<2h', raw, 16)
+    dt = datetime(y, mo, d, h, mi, s, frac // 1000,
+                  tzinfo=timezone(timedelta(hours=int(tz_h), minutes=int(tz_m))))
+    return dt.astimezone(timezone.utc).replace(tzinfo=None)
 
 SERVER   = "localhost\\SQLEXPRESS"
 DATABASE = "SSO_database"
@@ -19,7 +32,9 @@ def get_connection():
         f"Trusted_Connection=yes;"
         f"TrustServerCertificate=yes;"
     )
-    return pyodbc.connect(conn_str)
+    conn = pyodbc.connect(conn_str)
+    conn.add_output_converter(-155, _parse_datetimeoffset)
+    return conn
 
 
 def parse_json_field(value):

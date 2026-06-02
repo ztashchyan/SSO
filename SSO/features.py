@@ -129,7 +129,7 @@ def impossible_travel(new_country, current_ts, profile):
     last_country = profile.get("country")
     last_ts = profile.get("last_login_ts")
 
-    if not last_country or not last_ts:
+    if not new_country or not last_country or not last_ts:
         return 0
 
     if new_country != last_country:
@@ -213,16 +213,16 @@ def build_features(event, profile, past_events=None):
             event.get("country", "Unknown"),
         ),
 
-        # Location behavior
+        # Location behavior — 0 when country/city is unknown (private IP, no geodata)
         "is_new_country": mismatch(
             event.get("country"),
             profile.get("country"),
-        ),
+        ) if event.get("country") else 0,
 
         "is_new_city": mismatch(
             event.get("city"),
             profile.get("city"),
-        ),
+        ) if event.get("city") else 0,
 
         # Device / software behavior
         "is_new_device": mismatch(

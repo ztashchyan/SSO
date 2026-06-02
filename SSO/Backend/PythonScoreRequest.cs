@@ -13,6 +13,7 @@ public class PythonScoreRequest
     public string? city          { get; set; }
     public string? os            { get; set; }
     public string? browser       { get; set; }
+    public string? device        { get; set; }
     public bool    login_success { get; set; } = true;
     public string? auth_method   { get; set; }
 }

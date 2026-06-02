@@ -1,8 +1,6 @@
 namespace SSOAnomalyWrapper.Models;
 
-/// <summary>
-/// The exact JSON payload the SSO backend sends to POST /evaluate
-/// </summary>
+// JSON payload SSO backend sends to POST /evaluate
 public class LoginRequest
 {
     public int    UserId         { get; set; }
@@ -12,4 +10,5 @@ public class LoginRequest
     public string UserAgent      { get; set; } = string.Empty;
     public string AcceptLanguage { get; set; } = string.Empty;
     public DateTime Timestamp    { get; set; }
+    public bool     LoginSuccess { get; set; } = true;
 }

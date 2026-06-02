@@ -4,9 +4,9 @@ using SSOAnomalyWrapper.Services;
 
 namespace SSOAnomalyWrapper.Controllers;
 
-/// <summary>
+
 /// Exposes POST /evaluate — the single endpoint the SSO backend calls.
-/// </summary>
+
 [ApiController]
 [Route("[controller]")]
 public class EvaluateController : ControllerBase

@@ -25,9 +25,18 @@ public class AnomalyDetectionService
         // Get country and city from IP
         var (country, city) = await _geoService.GetLocationAsync(request.IpAddress);
 
-        // Parse OS and browser from User-Agent
+        // Parse OS, browser, and device from User-Agent
         var os      = UserAgentParser.ParseOS(request.UserAgent);
         var browser = UserAgentParser.ParseBrowser(request.UserAgent);
+        var device  = os switch
+        {
+            "Windows" => "Desktop-PC",
+            "Mac"     => "MacBook",
+            "Linux"   => "Linux-Workstation",
+            "iOS"     => "iPhone",
+            "Android" => "Samsung-Galaxy",
+            _         => "Unknown",
+        };
 
         // Build Python request
         var pythonRequest = new PythonScoreRequest
@@ -38,7 +47,8 @@ public class AnomalyDetectionService
             city          = city,
             os            = os,
             browser       = browser,
-            login_success = true,
+            device        = device,
+            login_success = request.LoginSuccess,
             auth_method   = "password",
         };
 
@@ -47,7 +57,7 @@ public class AnomalyDetectionService
             request.UserId, country, city, browser, os
         );
 
-        // Call Python ML service
+        // Call ML service
         PythonScoreResponse? pythonResponse;
         try
         {
@@ -57,7 +67,7 @@ public class AnomalyDetectionService
         }
         catch (Exception ex)
         {
-            // Python is down — fail open (allow) and log
+            // MLservice is down — fail open (allow) and log *es probably kpoxenq vor chotoxni*
             _logger.LogError(ex, "Python ML service unavailable for user {UserId}", request.UserId);
             return new EvaluationResponse
             {
@@ -70,7 +80,7 @@ public class AnomalyDetectionService
         if (pythonResponse == null)
             return new EvaluationResponse { Allow = true, Confidence = 0.5, Reason = "Empty ML response" };
 
-        // Translate Python response → SSO response
+        // poxel python response → SSO response
         return pythonResponse.decision switch
         {
             "allow" => new EvaluationResponse

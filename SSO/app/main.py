@@ -85,6 +85,11 @@ def score_login(event: LoginEvent):
 
     # ── Step 4: COLLECT MODE ──────────────────────────────────────────────────
     if not is_model_ready():
+        # Trigger first training once 60 events are collected.
+        # Must be here — the early return below means Step 8 is never reached.
+        if should_retrain():
+            threading.Thread(target=train_model, daemon=True).start()
+
         remaining = events_until_ready()
 
         hard_result = _check_hard_rules(features)

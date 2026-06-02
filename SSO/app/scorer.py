@@ -52,14 +52,19 @@ def score_features(features: dict) -> float:
     # Flip so higher = more anomalous
     anomaly_score = -raw_score
 
-    # Normalise to [0, 1] using training distribution
-    mean = _thresholds["score_mean"]
-    std  = _thresholds["score_std"]
-    if std > 0:
-        normalised = (anomaly_score - mean) / std
-        normalised = float(np.clip((normalised + 3) / 6, 0.0, 1.0))
+    # Normalise to [0, 1] using percentile bounds from the training set.
+    # mean          → 0.0  (perfectly average = no risk)
+    # block_threshold (99th pct) → 1.0  (worst of training = maximum risk)
+    # BLOCK_THRESHOLD = 0.50 in policy.py therefore fires only on events that
+    # are halfway between the training mean and the 99th percentile — well into
+    # genuinely anomalous territory.
+    mean        = _thresholds["score_mean"]
+    block_ceil  = _thresholds["block_threshold"]
+    span        = block_ceil - mean
+    if span > 0:
+        normalised = float(np.clip((anomaly_score - mean) / span, 0.0, 1.0))
     else:
-        normalised = 0.5
+        normalised = 0.0
 
     return normalised
 

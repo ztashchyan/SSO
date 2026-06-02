@@ -20,11 +20,13 @@ public class GeoLocationService
         _httpClient = httpClient;
     }
 
-    public async Task<(string Country, string City)> GetLocationAsync(string ipAddress)
+    public async Task<(string? Country, string? City)> GetLocationAsync(string ipAddress)
     {
-        // Skip lookup for local/private IPs
+        // Private/loopback IPs have no meaningful geolocation — send null so the
+        // ML model skips country-based checks rather than treating "Local" as a
+        // country and triggering impossible-travel against a real country profile.
         if (IsPrivateIp(ipAddress))
-            return ("Local", "Local");
+            return (null, null);
 
         try
         {
@@ -34,16 +36,18 @@ public class GeoLocationService
             );
 
             if (response?.Status == "success")
-                return (response.Country ?? "Unknown", response.City ?? "Unknown");
+                return (response.Country, response.City);
         }
         catch
         {
-            // If geolocation fails, don't crash — just return Unknown
+            // If geolocation fails, don't crash — return null so ML skips checks
         }
 
-        return ("Unknown", "Unknown");
+        return (null, null);
     }
 
+
+//check a anum private ip hascneneri grouperi hamar
     private static bool IsPrivateIp(string ip)
     {
         if (string.IsNullOrEmpty(ip)) return true;
